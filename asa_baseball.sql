@@ -4,20 +4,20 @@ CREATE TABLE League (
     League_Name VARCHAR(80) NOT NULL
 );
 CREATE TABLE Season (
-    season_id  INT  NOT NULL,
+    season_id INT NOT NULL,
     league_id INT NOT NULL,
     PRIMARY KEY (season_id, league_id),
     FOREIGN KEY (league_id) REFERENCES League (league_id)
 );
 CREATE TABLE Team (
 	team_id INT PRIMARY KEY,
-	Team_Name VARCHAR NOT NULL,
+	Team_Name VARCHAR(80) NOT NULL,
 	league_id INT NOT NULL,
 	FOREIGN KEY (league_id) REFERENCES League (league_id)
 );
 Create Table Person (
 	person_id INT PRIMARY KEY,
-	name VARCHAR NOT NULL,
+	name VARCHAR(80) NOT NULL,
 	dob DATE
 );
 CREATE TABLE Player (
@@ -25,8 +25,8 @@ CREATE TABLE Player (
     FOREIGN KEY (person_id) REFERENCES Person (person_id)    
 );
 CREATE TABLE Rostered_Players (
-    person_id INT,
-    team_id INT, 
+    person_id INT NOT NULL,
+    team_id INT NOT NULL, 
     jersey_number INT,
     start_date DATE,
     end_date DATE,  
@@ -36,10 +36,11 @@ CREATE TABLE Rostered_Players (
 );
 CREATE TABLE coach (
 	person_id INT PRIMARY KEY,
-	Occupation VARCHAR,
-	Wins INT,
-	Loses INT,
-	FOREIGN KEY (person_id) REFERENCES Person (person_id)
+	Occupation VARCHAR(80),
+	Wins INT DEFAULT 0,
+	Loses INT DEFAULT 0,
+	FOREIGN KEY (person_id) REFERENCES Person (person_id),
+	CONSTRAINT Chk_occupation CHECK (Occupation COLLATE NOCASE IN ('Hitting','Pitching','Manager'))
 );
 CREATE TABLE Manager (
 	person_id INT PRIMARY KEY,
