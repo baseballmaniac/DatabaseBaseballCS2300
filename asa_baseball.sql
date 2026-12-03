@@ -66,14 +66,14 @@ CREATE TABLE WorksFor (
 	CONSTRAINT Chk_coach_exists CHECK (manager IS NOT NULL OR hittingCoach IS NOT NULL OR pitchingCoach IS NOT NULL)
 );
 CREATE TABLE Stadium (
-	Address VarChar PRIMARY KEY,
-	StadiumName VarChar,
+	Address VarChar(80) PRIMARY KEY,
+	StadiumName VarChar(80),
 	Home_Team INT,
 	FOREIGN KEY (Home_Team) REFERENCES Team (team_id)
 );
 CREATE TABLE Awards (
 	Award_ID INT PRIMARY KEY,
-	Award_Name VARCHAR NOT NULL
+	Award_Name VARCHAR(80) NOT NULL
 );
 CREATE TABLE Player_Recepient (
 	Recepient_ID INT PRIMARY KEY,
@@ -97,62 +97,62 @@ CREATE TABLE Team_Recepient (
 );
 CREATE TABLE Game (
 	Game_ID INT PRIMARY KEY,
-	Season_ID INT,
-	League_ID INT,
-	Date DATE,
+	Season_ID INT NOT NULL,
+	League_ID INT NOT NULL,
+	Date DATE NOT NULL,
 	Home_Score INT,
 	Away_Score INT,
-	HomeTeam INT,
-	AwayTeam INT,
-	Stadium VARCHAR,
-	Round VARCHAR,
+	HomeTeam INT NOT NULL,
+	AwayTeam INT NOT NULL,
+	Stadium VARCHAR(80),
+	Round VARCHAR(80),
 	FOREIGN KEY (HomeTeam) REFERENCES Team (team_id),
 	FOREIGN KEY (AwayTeam) REFERENCES Team (team_id),
 	FOREIGN KEY (Stadium) REFERENCES Stadium (address),
 	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id)
 );
 CREATE TABLE OldTeamName (
-	Team_ID INT,
-	Team_Name_Prev VARCHAR,
-	Date_Of_Change DATE,
+	Team_ID INT NOT NULL,
+	Team_Name_Prev VARCHAR(80),
+	Date_Of_Change DATE NOT NULL,
 	PRIMARY KEY (Team_ID, Date_Of_Change),
 	FOREIGN KEY (Team_ID) REFERENCES Team (team_id)
 );
 CREATE TABLE Postseason (
-	Postseason_ID INT,
-	Season_ID INT,
-	League_ID INT,
+	Postseason_ID INT NOT NULL,
+	Season_ID INT NOT NULL,
+	League_ID INT NOT NULL,
 	PRIMARY KEY (Postseason_ID, Season_ID, League_ID),
 	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id)
 );
 CREATE TABLE Box_Score (
-    person_id INT,
-    Game_ID   INT,
+    person_id INT NOT NULL,
+    Game_ID   INT NOT NULL,
     -- batting
-    AB        INT,
-    H         INT,
-    HR        INT,
-    RBI       INT,
-    K         INT,
-    DP_Into   INT,
-    Walks     INT,
-    SB        INT,
-    Singles   INT,
-    Doubles   INT,
-    Triples   INT,
-    Sacfly    INT,
+    AB        INT DEFAULT 0,
+    H         INT DEFAULT 0,
+    HR        INT DEFAULT 0,
+    RBI       INT DEFAULT 0,
+    K         INT DEFAULT 0,
+    DP_Into   INT DEFAULT 0,
+    Walks     INT DEFAULT 0,
+    SB        INT DEFAULT 0,
+    Singles   INT DEFAULT 0,
+    Doubles   INT DEFAULT 0,
+    Triples   INT DEFAULT 0,
+    Sacfly    INT DEFAULT 0,
     -- pitching
-    IP        FLOAT,
-    BF        INT,
-    HA        INT,
-    R         INT,
-    ER        INT,
-    SO        INT,
-    P_Walks   INT,
+    IP        FLOAT DEFAULT 0,
+    BF        INT DEFAULT 0,
+    HA        INT DEFAULT 0,
+    R         INT DEFAULT 0,
+    ER        INT DEFAULT 0,
+    SO        INT DEFAULT 0,
+    P_Walks   INT DEFAULT 0,
     -- fielding
-    DP        FLOAT,
-    TP        FLOAT,
-    Error     INT,
+    DP        FLOAT DEFAULT 0,
+    TP        FLOAT DEFAULT 0,
+    Error     INT DEFAULT 0,
     PRIMARY KEY (person_id, Game_ID),
     FOREIGN KEY (Game_ID) REFERENCES Game (Game_ID),
     FOREIGN KEY (person_id) REFERENCES Player (person_id)
