@@ -62,7 +62,8 @@ CREATE TABLE WorksFor (
 	FOREIGN KEY (team_id) REFERENCES Team (team_id),
 	FOREIGN KEY (manager) REFERENCES Manager (person_id),
 	FOREIGN KEY (hittingCoach) REFERENCES HittingCoach (person_id),
-	FOREIGN KEY (pitchingCoach) REFERENCES PitchingCoach (person_id)
+	FOREIGN KEY (pitchingCoach) REFERENCES PitchingCoach (person_id),
+	CONSTRAINT Chk_coach_exists CHECK (manager IS NOT NULL OR hittingCoach IS NOT NULL OR pitchingCoach IS NOT NULL)
 );
 CREATE TABLE Stadium (
 	Address VarChar PRIMARY KEY,
