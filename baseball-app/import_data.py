@@ -1,0 +1,292 @@
+"""Load season workbooks into the baseball database.
+
+Usage:  python3 -I import_data.py DATABASE_FILE WORKBOOK.xlsx
+
+Reads the workbook with Python's standard library only (an .xlsx file is a zip of
+XML files), checks that the numbers add up, then loads everything in one
+transaction: if anything is wrong nothing is written.
+
+So far this handles the Season 5 workbook (league 1, season 5).
+"""
+
+import re
+import sqlite3
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+
+NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+# ---------------------------------------------------------------- reading xlsx
+
+def load_workbook(path):
+    """Return {sheet name: {(row, column): text}} for every sheet."""
+    z = zipfile.ZipFile(path)
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(NS + "si"):
+            shared.append("".join(t.text or "" for t in si.iter(NS + "t")))
+    rels = {r.get("Id"): r.get("Target")
+            for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
+    book = {}
+    for sheet in ET.fromstring(z.read("xl/workbook.xml")).find(NS + "sheets"):
+        target = rels[sheet.get(RID)].lstrip("/")
+        target = target if target.startswith("xl/") else "xl/" + target
+        cells = {}
+        for c in ET.fromstring(z.read(target)).iter(NS + "c"):
+            m = re.fullmatch(r"([A-Z]+)(\d+)", c.get("r"))
+            col = 0
+            for ch in m[1]:
+                col = col * 26 + ord(ch) - 64
+            v = c.find(NS + "v")
+            if c.get("t") == "inlineStr":
+                value = "".join(x.text or "" for x in c.iter(NS + "t"))
+            elif v is None or v.text is None:
+                continue
+            elif c.get("t") == "s":
+                value = shared[int(v.text)]
+            else:
+                value = v.text
+            if value.strip():
+                cells[(int(m[2]), col)] = value.strip()
+        book[sheet.get("name")] = cells
+    return book
+
+
+# ------------------------------------------------------- reading Season 5 games
+
+# Sheet header text -> Box_Score column.
+STAT_COLUMNS = {
+    "AB": "AB", "H": "H", "HR": "HR", "RBI": "RBI", "K": "K", "DP Into": "DP_Into",
+    "Walks": "Walks", "SB": "SB", "single": "Singles", "double": "Doubles",
+    "triple": "Triples", "sacfly": "Sacfly", "IP": "IP", "BF": "BF", "HA": "HA",
+    "R": "R", "ER": "ER", "SO": "SO", "P Walks": "P_Walks", "DP": "DP", "TP": "TP",
+    "Error": "Error",
+}
+ALL_COLUMNS = list(STAT_COLUMNS.values())
+# Spellings in the sheets that mean a player who is listed under another name.
+# (The MVP cells write "Ritter" for Red Kritter and "Blitter" for Blue Kritter; confirmed by the user.)
+NAME_ALIASES = {"Ritter": "Red Kritter", "Britter": "Blue Kritter"}
+ALL_STAR = "All-Star Game"  # played by two teams made up for the occasion
+ROUND_NAMES = {"WCG": "Wild Card", "SFG": "Semifinal", "FG": "Final", "ASG": ALL_STAR}
+
+
+def number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def sheet_order(names):
+    """Game sheets in playing order: opening night, weeks 1-4, all-star game, week 5,
+    closing night, playoffs."""
+    ordered = []
+    for name in names:
+        m = re.fullmatch(r"(ONG|W\dG|CNG|WCG|SFG|FG)(\d+)|(ASG)", name)
+        if not m:
+            continue  # Stats, Schedule, templates...
+        if m[3]:
+            ordered.append(((1, 4, 9), name))  # between week 4 and week 5, as in the workbook
+            continue
+        kind, n = m[1], int(m[2])
+        if kind == "ONG":
+            key = (0, 0, n)
+        elif kind.startswith("W") and kind != "WCG":
+            key = (1, int(kind[1]), n)
+        else:
+            key = ({"CNG": 2, "WCG": 3, "SFG": 4, "FG": 5}[kind], 0, n)
+        ordered.append((key, name))
+    return [name for _, name in sorted(ordered)]
+
+
+def stadium_name(raw):
+    """'Jungle Night' and 'Jungle D' are both the Jungle field: drop the time of day."""
+    return re.sub(r"\s+(Day|Night|D|N)$", "", raw.strip())
+
+
+def read_season5_games(book):
+    """Return one dict per game with both teams' box score lines."""
+    games = []
+    for sheet in sheet_order(book):
+        cells = book[sheet]
+        get = lambda r, c: cells.get((r, c))
+        header = {get(25, c): c for c in range(1, 40) if get(25, c)}
+        lines, side = [[], []], 0
+        teams = {get(22, 2), get(23, 2)}  # a row naming one of the two teams is its total row
+        for r in range(26, 50):
+            name = get(r, 1)
+            if name is None:
+                continue
+            stats = {STAT_COLUMNS[h]: number(get(r, header[h]))
+                     for h in STAT_COLUMNS if h in header}
+            if name in teams:  # a team's total row ends its lineup
+                side += 1
+                continue
+            if side > 1:
+                break
+            lines[side].append((NAME_ALIASES.get(name, name), stats))
+        kind = re.match(r"[A-Z]+", sheet)[0]
+        games.append({
+            "sheet": sheet,
+            "stadium": stadium_name(get(1, 2)),
+            "away": get(22, 2), "away_score": int(number(get(22, 3))), "away_lines": lines[0],
+            "home": get(23, 2), "home_score": int(number(get(23, 3))), "home_lines": lines[1],
+            "round": ROUND_NAMES.get(kind),
+        })
+    return games
+
+
+def check_games(games, teams):
+    """Stop with a message if the sheets contradict each other."""
+    problems = []
+    for g in games:
+        for side in ("away", "home"):
+            if g[side] not in teams and g["round"] != ALL_STAR:
+                problems.append(f"{g['sheet']}: unknown team {g[side]!r}")
+            if len(g[side + "_lines"]) != 9:
+                problems.append(f"{g['sheet']}: {g[side]} has {len(g[side + '_lines'])} players")
+        if g["home_score"] == g["away_score"]:
+            problems.append(f"{g['sheet']}: tied score")
+        if g["round"] is None:  # regular season sheets record pitching, so runs must match
+            allowed_by_home = sum(s["R"] for _, s in g["home_lines"])
+            allowed_by_away = sum(s["R"] for _, s in g["away_lines"])
+            if (allowed_by_home, allowed_by_away) != (g["away_score"], g["home_score"]):
+                problems.append(f"{g['sheet']}: score does not match runs allowed")
+    return problems
+
+
+def read_team_codes(book, games):
+    """The Stats sheet gives every rostered player a team code. Work out code -> team."""
+    seen = defaultdict(Counter)
+    played_for = defaultdict(set)
+    for g in games:
+        if g["round"] == ALL_STAR:
+            continue  # all-star teams are not real teams, so they say nothing about team codes
+        for side in ("away", "home"):
+            for name, _ in g[side + "_lines"]:
+                played_for[name].add(g[side])
+    rows = {}
+    for (r, c), value in book["Stats"].items():
+        if r > 1 and c in (1, 2):
+            rows.setdefault(r, {})[c] = value
+    for entry in rows.values():
+        for team in played_for.get(entry.get(1), ()):
+            seen[entry.get(2)][team] += 1
+    code_to_team = {code: counts.most_common(1)[0][0] for code, counts in seen.items()}
+    if len(set(code_to_team.values())) != len(code_to_team):
+        raise SystemExit(f"Team codes do not line up one-to-one with teams: {code_to_team}")
+    return code_to_team, [(e[1], e[2]) for e in rows.values() if 1 in e and 2 in e]
+
+
+# --------------------------------------------------------------- writing rows
+
+def next_id(con, table, column):
+    return con.execute(f"SELECT COALESCE(MAX({column}), 0) + 1 FROM {table}").fetchone()[0]
+
+
+def import_season5(con, path, league_id=1, season_id=5):
+    book = load_workbook(path)
+    team_names = {v for (r, c), v in book["Team Stats"].items() if r > 1 and c == 1}
+    games = read_season5_games(book)
+    problems = check_games(games, team_names)
+    if problems:
+        raise SystemExit("Not importing:\n  " + "\n  ".join(problems))
+    code_to_team, stats_rows = read_team_codes(book, games)
+
+    if not con.execute("SELECT 1 FROM Season WHERE season_id = ? AND league_id = ?",
+                       (season_id, league_id)).fetchone():
+        raise SystemExit("Season 5 of league 1 does not exist in the database yet.")
+    if con.execute("SELECT 1 FROM Game WHERE Season_ID = ? AND League_ID = ?",
+                   (season_id, league_id)).fetchone():
+        raise SystemExit("That season already has games. Nothing was imported.")
+
+    with con:
+        # Teams
+        team_id = {}
+        all_star_teams = {g[side] for g in games if g["round"] == ALL_STAR
+                          for side in ("away", "home")}
+        for name in sorted(team_names | all_star_teams):
+            row = con.execute("SELECT team_id FROM Team WHERE Team_Name = ? AND league_id = ?",
+                              (name, league_id)).fetchone()
+            if row is None:
+                new_id = next_id(con, "Team", "team_id")
+                con.execute("INSERT INTO Team (team_id, Team_Name, league_id) VALUES (?, ?, ?)",
+                            (new_id, name, league_id))
+                row = (new_id,)
+            team_id[name] = row[0]
+
+        # Players: everyone who played, plus bench players the Stats sheet lists.
+        roster = defaultdict(set)  # player name -> teams they were on
+        for g in games:
+            for side in ("away", "home"):
+                for name, _ in g[side + "_lines"]:
+                    roster[name].add(g[side])
+        for name, code in stats_rows:
+            if name not in roster and code in code_to_team:
+                roster[name].add(code_to_team[code])
+        person_id = {}
+        for name in sorted(roster):
+            row = con.execute("SELECT person_id FROM Person WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                new_id = next_id(con, "Person", "person_id")
+                con.execute("INSERT INTO Person (person_id, name) VALUES (?, ?)", (new_id, name))
+                con.execute("INSERT INTO Player (person_id) VALUES (?)", (new_id,))
+                row = (new_id,)
+            person_id[name] = row[0]
+            for team in sorted(roster[name]):
+                con.execute(
+                    "INSERT OR IGNORE INTO Rostered_Players "
+                    "(person_id, team_id, season_id, league_id) VALUES (?, ?, ?, ?)",
+                    (row[0], team_id[team], season_id, league_id))
+
+        # Stadiums
+        for name in sorted({g["stadium"] for g in games}):
+            con.execute("INSERT OR IGNORE INTO Stadium (Address, StadiumName) VALUES (?, ?)",
+                        (name, name))
+
+        # Postseason, games and box scores
+        if any(g["round"] not in (None, ALL_STAR) for g in games):
+            con.execute("INSERT INTO Postseason (Postseason_ID, Season_ID, League_ID) "
+                        "VALUES (1, ?, ?)", (season_id, league_id))
+        base = league_id * 10000 + season_id * 1000
+        marks = ", ".join("?" for _ in ALL_COLUMNS)
+        for n, g in enumerate(games, start=1):
+            game_id = base + n
+            con.execute(
+                "INSERT INTO Game (Game_ID, Season_ID, League_ID, Date, Home_Score, Away_Score, "
+                "HomeTeam, AwayTeam, Stadium, Round) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                (game_id, season_id, league_id, g["home_score"], g["away_score"],
+                 team_id[g["home"]], team_id[g["away"]], g["stadium"], g["round"]))
+            for side in ("away", "home"):
+                for name, stats in g[side + "_lines"]:
+                    values = []
+                    for column in ALL_COLUMNS:
+                        v = stats.get(column, 0.0)
+                        if column == "IP":
+                            v = round(v * 3) / 3  # 3.3333 and 3.333 both mean 3 and 1/3
+                        elif column not in ("DP", "TP"):
+                            v = int(v)
+                        values.append(v)
+                    con.execute(
+                        f"INSERT INTO Box_Score (person_id, Game_ID, team_id, "
+                        f"{', '.join(ALL_COLUMNS)}) VALUES (?, ?, ?, {marks})",
+                        (person_id[name], game_id, team_id[g[side]], *values))
+
+    regular = sum(1 for g in games if not g["round"])
+    all_star = sum(1 for g in games if g["round"] == ALL_STAR)
+    print(f"Imported {len(games)} games ({regular} regular season, {all_star} all-star, "
+          f"{len(games) - regular - all_star} postseason), {len(team_id)} teams, "
+          f"{len(person_id)} players.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    connection = sqlite3.connect(sys.argv[1])
+    connection.execute("PRAGMA foreign_keys = ON")
+    import_season5(connection, sys.argv[2])
+    connection.close()
