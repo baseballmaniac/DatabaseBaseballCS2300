@@ -168,7 +168,7 @@ def list_teams(con):
     """Show every team with its league. This query joins two tables."""
     rows = con.execute(
         """
-        SELECT Team.team_id, Team.Team_Name, League.League_Name
+        SELECT Team.team_id, Team.Team_Name, League.League_Name, Team.Left_Date
         FROM Team
         JOIN League ON League.League_ID = Team.league_id
         ORDER BY League.League_Name, Team.Team_Name
@@ -176,8 +176,55 @@ def list_teams(con):
     ).fetchall()
     if not rows:
         print("There are no teams yet.")
-    for team_id, team_name, league_name in rows:
-        print(f"{team_id:>4}  {team_name}  ({league_name})")
+    for team_id, team_name, league_name, left_date in rows:
+        left = f"  left the league {left_date}" if left_date else ""
+        print(f"{team_id:>4}  {team_name}  ({league_name}){left}")
+
+
+def left_league(con, team_id):
+    """Return True, and say so, if the team has been removed from its league."""
+    name, left_date = con.execute(
+        "SELECT Team_Name, Left_Date FROM Team WHERE team_id = ?", (team_id,)
+    ).fetchone()
+    if left_date:
+        print(f"{name} left the league on {left_date}.")
+    return left_date is not None
+
+
+def remove_team_from_league(con):
+    """REMOVE-TEAM: take a team out of its league but keep everything it did."""
+    team_id = ask_team_id(con)
+    if team_id is None or left_league(con, team_id):
+        return
+    answer = (
+        input("Date it leaves (YYYY-MM-DD, or Enter for today): ").strip()
+        or date.today().isoformat()
+    )
+    try:
+        left_date = date.fromisoformat(answer).isoformat()
+    except ValueError:
+        print("That is not a date in the form YYYY-MM-DD.")
+        return
+    last_game = con.execute(
+        "SELECT MAX(Date) FROM Game WHERE HomeTeam = ?1 OR AwayTeam = ?1", (team_id,)
+    ).fetchone()[0]
+    if last_game and last_game > left_date:
+        print(f"That team has a game on {last_game}. It cannot leave before then.")
+        return
+
+    with con:  # all three changes are saved together, or none of them
+        con.execute(
+            "UPDATE Team SET Left_Date = ? WHERE team_id = ?", (left_date, team_id)
+        )
+        # Roster spots still running on that date end then (never before they start).
+        ended = con.execute(
+            "UPDATE Rostered_Players SET end_date = MAX(?1, COALESCE(start_date, ?1)) "
+            "WHERE team_id = ?2 AND (end_date IS NULL OR end_date > ?1)",
+            (left_date, team_id),
+        ).rowcount
+        con.execute("UPDATE Stadium SET Home_Team = NULL WHERE Home_Team = ?", (team_id,))
+    print(f"The team left the league on {left_date}. Its games and stats are kept. "
+          f"Roster entries ended: {ended}.")
 
 
 def delete_team(con):
@@ -429,7 +476,7 @@ def delete_coach(con):
 def add_coach_to_team(con):
     """ADD-COACH-TO-TEAM: make a coach the team's manager, hitting or pitching coach."""
     team_id = ask_team_id(con)
-    if team_id is None:
+    if team_id is None or left_league(con, team_id):
         return
     person_id = input("Coach ID: ").strip()
     row = con.execute(
@@ -680,6 +727,8 @@ def add_player_to_team(con):
     if spot is None:
         return
     team_id, league_id, season_id = spot
+    if left_league(con, team_id):
+        return
     person_id = input("Player ID: ").strip()
     found = con.execute(
         "SELECT 1 FROM Player WHERE person_id = ?", (person_id,)
@@ -856,6 +905,14 @@ def add_game(con):
     if not date_played:
         print("A game needs a date.")
         return
+    for team_id in (home, away):
+        gone = con.execute(
+            "SELECT Team_Name, Left_Date FROM Team WHERE team_id = ? AND Left_Date < ?",
+            (team_id, date_played),
+        ).fetchone()
+        if gone:
+            print(f"{gone[0]} left the league on {gone[1]}.")
+            return
     stadium = input("Stadium address (or Enter to skip): ").strip() or None
     if stadium and not con.execute(
         "SELECT 1 FROM Stadium WHERE Address = ?", (stadium,)
@@ -1576,6 +1633,8 @@ def add_stadium(con):
         if home_team is None:
             print("No team with that name in that league.")
             return
+        if left_league(con, home_team):
+            return
     with con:
         con.execute(
             "INSERT INTO Stadium (Address, StadiumName, Home_Team) VALUES (?, ?, ?)",
@@ -1618,7 +1677,7 @@ def delete_stadium(con):
 def change_home_stadium(con):
     """CHANGE-HOME-STADIUM: make a stadium a team's home (a team has one home)."""
     team_id = ask_team_id(con)
-    if team_id is None:
+    if team_id is None or left_league(con, team_id):
         return
     stadium = ask_stadium(con)
     if stadium is None:
@@ -1791,6 +1850,7 @@ MENU = {
     "50": ("Create a postseason", create_postseason),
     "51": ("Delete a postseason", delete_postseason),
     "52": ("Show a postseason bracket", show_bracket),
+    "53": ("Remove a team from its league (keeps its history)", remove_team_from_league),
 }
 
 
