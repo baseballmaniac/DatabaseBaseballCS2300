@@ -233,6 +233,113 @@ def simulate_pitching(rng, games, problems):
                 s["BF"] = max(n, s["HA"] + s["P_Walks"])
 
 
+# Minor league players get random identities, so no name is shared with the ASA.
+FIRST_NAMES = """
+Aaron Adrian Alden Alicia Amber Andre Anita Arjun Audrey Austin Beatriz Benji Bianca Blake Brandon Bridget Bruno Caleb
+Camille Carmen Cedric Celeste Chandra Clara Colin Connor Daria Darnell Declan Delia Derek Diana Dimitri Dominic Edgar
+Elena Elliot Emeka Erin Esteban Farah Felix Fiona Gareth Gemma Gideon Grant Greta Hana Harvey Hector Heidi Imani Ingrid
+Isaac Ivan Jada Jasper Javier Joelle Jonah Julian Kara Keith Kendra Khalil Kira Lamar Lars Leah Leon Lila Lorenzo Lucia
+Malik Marcus Marisol Martin Maya Micah Miriam Nadia Nolan Noor Omar Oscar Paige Pablo Petra Philip Priya Quentin Rafael
+Ramona Reggie Renee Ricardo Rosa Rowan Sabrina Samir Selena Shane Simone Spencer Stella Tamika Tanner Teresa Theo Tobias
+Trevor Uma Vera Victor Vivian Wade Wendy Xavier Yara Yusuf Zara Zoe
+""".split()
+LAST_NAMES = """
+Abbott Acosta Alvarado Ambrose Archer Ashford Atwood Baird Banerjee Barlow Becker Bellows Benton Bergman Blackwell
+Bolton Booker Bradshaw Brennan Briggs Burch Calloway Cardenas Carver Castillo Chambers Chung Clayton Cobb Colvin
+Conway Corbett Crane Crosby Dalton Delgado Dempsey Dillard Donovan Doyle Drummond Duarte Eastman Ellison Emery Espinoza
+Fairbanks Farrell Fenton Figueroa Finch Fleming Forsythe Gaines Gallagher Garrison Gentry Goddard Granger Greenlee
+Guerrero Hadley Hagen Halloran Hartley Hendricks Herrera Holloway Huang Ingram Iverson Jansen Jennings Kaplan Keller
+Kimball Kincaid Kowalski Lambert Langford Larkin Ledford Lockhart Lowery Lucero Maddox Mahoney Marlowe Mathis Mercado
+Merritt Monroe Nakamura Navarro Newell Noble Norwood Oakes Ochoa Odom Okonkwo Osborne Paxton Pemberton Prescott
+Quintero Radford Ramsey Redmond Reyes Ridley Rosales Rutledge Salazar Sandoval Sheffield Slater Sorensen Stafford
+Sutter Talbot Thorne Tillman Underwood Valdez Vance Vaughn Villanueva Wainwright Walsh Waverly Whitaker Winslow
+Yamada Yates Zamora Ziegler
+""".split()
+
+
+def rename_players(con, league_id, seed=1):
+    """Give every player in this league a random name; return (person_id, old, new) rows."""
+    players = con.execute(
+        "SELECT person_id, name FROM Person WHERE person_id IN "
+        "(SELECT person_id FROM Rostered_Players WHERE league_id = ?) ORDER BY person_id",
+        (league_id,)).fetchall()
+    ids = {pid for pid, _ in players}
+    # No new first or last name may appear in the name of anyone else in the database.
+    taken = {word.lower() for pid, name in con.execute("SELECT person_id, name FROM Person")
+             if pid not in ids for word in name.split()}
+    rng = random.Random(f"{seed}-names")
+    firsts = rng.sample([n for n in FIRST_NAMES if n.lower() not in taken], len(players))
+    lasts = rng.sample([n for n in LAST_NAMES if n.lower() not in taken], len(players))
+    changes = [(pid, old, f"{first} {last}") for (pid, old), first, last in zip(players, firsts, lasts)]
+    con.executemany("UPDATE Person SET name = ? WHERE person_id = ?", [(new, pid) for pid, _, new in changes])
+    return changes
+
+
+# New minor league names for anything that would otherwise share a name with the ASA,
+# including the ASA's earlier team names (Bows, Fireballs).
+NEW_TEAM_NAMES = {"Knights": "Otters", "Monsters": "Comets", "Monarchs": "Pelicans", "Rookies": "Badgers",
+                  "Wilds": "Thunder", "Bows": "Falcons", "Fireballs": "Lanterns"}
+NEW_OLD_TEAM_NAMES = {"Muscles": "Walruses"}  # the Spitballs' earlier name
+NEW_STADIUM_NAMES = {"DK": "Harbor Field", "Jungle": "Maple Yard", "Mario": "Cedar Grounds",
+                     "The Cruiser": "Granite Bowl", "The Park": "Willow Field", "The Playplace": "Copper Yard",
+                     "Stadium": "Beacon Field", "Sundown": "Prairie Grounds", "Bowser": "Summit Field",
+                     "Juniors": "River Bend", "Wario City": "Orchard Green"}
+
+
+def separate_names(con, league_id):
+    """Rename minor league teams, stadiums and awards so none is shared with another league."""
+    for old, new in NEW_TEAM_NAMES.items():
+        con.execute("UPDATE Team SET Team_Name = ? WHERE Team_Name = ? AND league_id = ?", (new, old, league_id))
+    for old, new in NEW_OLD_TEAM_NAMES.items():
+        con.execute("UPDATE OldTeamName SET Team_Name_Prev = ? WHERE Team_Name_Prev = ? AND Team_ID IN "
+                    "(SELECT team_id FROM Team WHERE league_id = ?)", (new, old, league_id))
+
+    # stadiums: one that another league also uses gets a separate copy for this league
+    stadiums = con.execute(
+        "SELECT Address, StadiumName, Home_Team FROM Stadium WHERE "
+        "Address IN (SELECT Stadium FROM Game WHERE League_ID = ?1) OR "
+        "Home_Team IN (SELECT team_id FROM Team WHERE league_id = ?1) ORDER BY rowid", (league_id,)).fetchall()
+    numbers = [int(m.group(1)) for (a,) in con.execute("SELECT Address FROM Stadium")
+               if (m := re.fullmatch(r"Baseball Island (\d+)", a))]
+    for address, name, home in stadiums:
+        new_name = NEW_STADIUM_NAMES[name]
+        shared = con.execute(
+            "SELECT EXISTS (SELECT 1 FROM Game WHERE Stadium = ?1 AND League_ID <> ?2) OR "
+            "EXISTS (SELECT 1 FROM Stadium s JOIN Team t ON t.team_id = s.Home_Team "
+            "WHERE s.Address = ?1 AND t.league_id <> ?2)", (address, league_id)).fetchone()[0]
+        if not shared:
+            con.execute("UPDATE Stadium SET StadiumName = ? WHERE Address = ?", (new_name, address))
+            continue
+        if numbers:
+            numbers.append(max(numbers) + 1)
+            new_address = f"Baseball Island {numbers[-1]}"
+        else:
+            new_address = new_name
+        ours = home is not None and con.execute(
+            "SELECT 1 FROM Team WHERE team_id = ? AND league_id = ?", (home, league_id)).fetchone()
+        if ours:
+            con.execute("UPDATE Stadium SET Home_Team = NULL WHERE Address = ?", (address,))
+        con.execute("INSERT INTO Stadium (Address, StadiumName, Home_Team) VALUES (?, ?, ?)",
+                    (new_address, new_name, home if ours else None))
+        con.execute("UPDATE Game SET Stadium = ? WHERE Stadium = ? AND League_ID = ?",
+                    (new_address, address, league_id))
+
+    # awards: one that another league also gives gets a separate minor league award
+    tables = ("Player_Recepient", "Team_Recepient")
+    union = " UNION ".join(f"SELECT Award_ID, league_id FROM {t}" for t in tables)
+    shared_awards = con.execute(
+        f"SELECT Award_ID, Award_Name FROM Awards WHERE "
+        f"Award_ID IN (SELECT Award_ID FROM ({union}) WHERE league_id = ?1) AND "
+        f"Award_ID IN (SELECT Award_ID FROM ({union}) WHERE league_id <> ?1) ORDER BY Award_ID",
+        (league_id,)).fetchall()
+    for award_id, name in shared_awards:
+        new_id = next_id(con, "Awards", "Award_ID")
+        con.execute("INSERT INTO Awards (Award_ID, Award_Name) VALUES (?, ?)", (new_id, f"{LEAGUE_NAME} {name}"))
+        for table in tables:
+            con.execute(f"UPDATE {table} SET Award_ID = ? WHERE Award_ID = ? AND league_id = ?",
+                        (new_id, award_id, league_id))
+
+
 def import_league(con, path, seed=1):
     book = import_data.load_workbook(path)
     games, problems = read_ml_games(book)
@@ -385,6 +492,9 @@ def import_league(con, path, seed=1):
                 con.execute("INSERT INTO Team_Recepient (Recepient_ID, season_id, league_id, Award_ID, team_id) "
                             "VALUES (?, ?, ?, ?, ?)", (next_id(con, "Team_Recepient", "Recepient_ID"), SEASON_ID,
                                                        LEAGUE_ID, award_ids["Best Run Differential"], team_id[team]))
+        # last, because the sheets use the original names
+        rename_players(con, LEAGUE_ID, seed)
+        separate_names(con, LEAGUE_ID)
     print(f"Imported {len(games)} games (28 regular season + all-star), {len(team_id)} teams, "
           f"{len(person_id)} players, {len(STAFF) * 3} made-up staff. First game {season_first}, last {season_last}, "
           f"all-star game {asg_date}. Pitching BF, HA and R are simulated (seed {seed}).")

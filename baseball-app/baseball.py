@@ -399,6 +399,14 @@ def list_coaches(con):
         print(f"{person_id:>4}  {name}  {occupation}  {wins}-{losses}")
 
 
+def works_for_a_team(con, person_id):
+    """Return True if some team has this person as manager or coach."""
+    return con.execute(
+        "SELECT 1 FROM WorksFor WHERE manager = ?1 OR hittingCoach = ?1 OR pitchingCoach = ?1",
+        (person_id,),
+    ).fetchone() is not None
+
+
 def modify_coach(con):
     """MODIFY-COACH: change a coach's details."""
     person_id = input("Coach ID to modify: ").strip()
@@ -428,6 +436,9 @@ def modify_coach(con):
         return
     if new_occupation != "none" and new_occupation not in ROLES:
         print("Occupation must be manager, hitting, pitching or none.")
+        return
+    if new_occupation != occupation and works_for_a_team(con, person_id):
+        print("That coach is assigned to a team. Remove them from the team first.")
         return
 
     try:
@@ -467,6 +478,9 @@ def delete_coach(con):
     ).fetchone()
     if row is None:
         print("No coach with that ID.")
+        return
+    if works_for_a_team(con, person_id):
+        print("That coach is assigned to a team. Remove them from the team first.")
         return
 
     try:
@@ -580,14 +594,16 @@ def list_leagues(con):
 def delete_league(con):
     """DELETE-LEAGUE: remove a league that has no seasons or teams."""
     league_id = input("League ID to delete: ").strip()
-    try:
-        with con:
-            result = con.execute(
-                "DELETE FROM League WHERE League_ID = ?", (league_id,)
-            )
-    except sqlite3.IntegrityError:
+    used = con.execute(
+        "SELECT (SELECT COUNT(*) FROM Season WHERE league_id = ?1) "
+        "+ (SELECT COUNT(*) FROM Team WHERE league_id = ?1)",
+        (league_id,),
+    ).fetchone()[0]
+    if used:  # deleting the league would take its seasons and teams with it
         print("That league still has seasons or teams. Delete those first.")
         return
+    with con:
+        result = con.execute("DELETE FROM League WHERE League_ID = ?", (league_id,))
     if result.rowcount == 0:
         print("No league with that ID.")
     else:
@@ -664,6 +680,14 @@ def delete_season(con):
     if chosen is None:
         return
     league_id, season_id = chosen
+    awards = con.execute(
+        "SELECT (SELECT COUNT(*) FROM Player_Recepient WHERE season_id = ?1 AND league_id = ?2) "
+        "+ (SELECT COUNT(*) FROM Team_Recepient WHERE season_id = ?1 AND league_id = ?2)",
+        (season_id, league_id),
+    ).fetchone()[0]
+    if awards:  # deleting the season would take its awards with it
+        print(f"That season still has {awards} award(s). Revoke those first.")
+        return
     try:
         with con:
             con.execute(
