@@ -340,7 +340,7 @@ def separate_names(con, league_id):
                         (new_id, award_id, league_id))
 
 
-def import_league(con, path, seed=1):
+def import_league(con, path, seed=1, separate=True):
     book = import_data.load_workbook(path)
     games, problems = read_ml_games(book)
     problems = [p for p in problems if "RBIs are missing" not in p]  # the scoreboard covers them
@@ -493,8 +493,9 @@ def import_league(con, path, seed=1):
                             "VALUES (?, ?, ?, ?, ?)", (next_id(con, "Team_Recepient", "Recepient_ID"), SEASON_ID,
                                                        LEAGUE_ID, award_ids["Best Run Differential"], team_id[team]))
         # last, because the sheets use the original names
-        rename_players(con, LEAGUE_ID, seed)
-        separate_names(con, LEAGUE_ID)
+        if separate:
+            rename_players(con, LEAGUE_ID, seed)
+            separate_names(con, LEAGUE_ID)
     print(f"Imported {len(games)} games (28 regular season + all-star), {len(team_id)} teams, "
           f"{len(person_id)} players, {len(STAFF) * 3} made-up staff. First game {season_first}, last {season_last}, "
           f"all-star game {asg_date}. Pitching BF, HA and R are simulated (seed {seed}).")

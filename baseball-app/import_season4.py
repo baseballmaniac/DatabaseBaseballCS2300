@@ -12,12 +12,16 @@ blank), the postseason has no pitching, Fireballs and Bows are the old names of 
 Monarchs (recorded in OldTeamName as changed on 2026-01-01), and the teams' owners become managers.
 """
 
+import os
 import re
 import sqlite3
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves this out
+from import_data import set_dates
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -297,6 +301,7 @@ def import_season4(con, path, league_id=1, season_id=4):
         raise SystemExit("That season already has games. Nothing was imported.")
 
     with con:
+        con.execute("INSERT OR IGNORE INTO League (League_ID, League_Name) VALUES (?, 'ASA')", (league_id,))
         con.execute("INSERT OR IGNORE INTO Season (season_id, league_id) VALUES (?, ?)",
                     (season_id, league_id))
         # Teams
@@ -329,8 +334,10 @@ def import_season4(con, path, league_id=1, season_id=4):
                 con.execute("INSERT INTO coach (person_id, Occupation) VALUES (?, 'manager')", (new_id,))
                 con.execute("INSERT INTO Manager (person_id) VALUES (?)", (new_id,))
                 row = (new_id,)
-            con.execute("INSERT OR IGNORE INTO WorksFor (team_id) VALUES (?)", (team_id[team],))
-            con.execute("UPDATE WorksFor SET manager = ? WHERE team_id = ?", (row[0], team_id[team]))
+            # one statement, because a WorksFor row with nobody in it is not allowed
+            con.execute("INSERT INTO WorksFor (team_id, manager) VALUES (?, ?) "
+                        "ON CONFLICT(team_id) DO UPDATE SET manager = excluded.manager",
+                        (team_id[team], row[0]))
 
         # Players: everyone who played, plus bench players the Stats sheet lists.
         roster = defaultdict(set)  # player name -> teams they were on
@@ -372,7 +379,7 @@ def import_season4(con, path, league_id=1, season_id=4):
             game_id = base + n
             con.execute(
                 "INSERT INTO Game (Game_ID, Season_ID, League_ID, Date, Home_Score, Away_Score, "
-                "HomeTeam, AwayTeam, Stadium, Round) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                "HomeTeam, AwayTeam, Stadium, Round) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)",
                 (game_id, season_id, league_id, g["home_score"], g["away_score"],
                  team_id[g["home"]], team_id[g["away"]], g["stadium"], g["round"]))
             for side in ("away", "home"):
@@ -389,6 +396,7 @@ def import_season4(con, path, league_id=1, season_id=4):
                         f"INSERT INTO Box_Score (person_id, Game_ID, team_id, "
                         f"{', '.join(ALL_COLUMNS)}) VALUES (?, ?, ?, {marks})",
                         (person_id[name], game_id, team_id[g[side]], *values))
+        set_dates(con, league_id, season_id)
 
     regular = sum(1 for g in games if not g["round"])
     print(f"Imported {len(games)} games ({regular} regular season, {len(games) - regular} postseason), "

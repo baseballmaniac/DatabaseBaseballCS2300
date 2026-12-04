@@ -15,6 +15,7 @@ import sys
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from datetime import date, timedelta
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -340,7 +341,37 @@ def next_id(con, table, column):
 S4_RENAMES = {"Fireballs": "Muscles", "Bows": "Monarchs"}
 
 
-def import_season(con, path, league_id, season_id, read_games, renames=None):
+def set_dates(con, league_id, season_id):
+    """The workbooks have no dates, so games get them from the league's usual rule.
+
+    The season opens on the first Monday of April (season 4 is 2025, season 5 is 2026). A game day
+    has four games, game days alternate Monday and Friday, and the all-star game is a day of its own
+    after the ninth. The wild card is the next Monday after the regular season, the semifinal that
+    Friday and the final the Monday after.
+    """
+    start = date(2021 + season_id, 4, 1)
+    start += timedelta(days=-start.weekday() % 7)
+    ids = defaultdict(list)  # round -> game IDs in order
+    for game_id, round_name in con.execute(
+            "SELECT Game_ID, Round FROM Game WHERE Season_ID = ? AND League_ID = ? ORDER BY Game_ID",
+            (season_id, league_id)):
+        ids[round_name].append(game_id)
+    days = [ids[None][i:i + 4] for i in range(0, len(ids[None]), 4)]
+    if ids["All-Star Game"]:
+        days.insert(9, ids["All-Star Game"])
+    dated = []
+    for k, games in enumerate(days):
+        day = start + timedelta(weeks=k // 2, days=4 * (k % 2))
+        dated += [(day.isoformat(), game_id) for game_id in games]
+    monday = day + timedelta(days=1)
+    while monday.weekday() != 0:
+        monday += timedelta(days=1)
+    for round_name, offset in (("Wild Card", 0), ("Semifinal", 4), ("Final", 7)):
+        dated += [((monday + timedelta(days=offset)).isoformat(), game_id) for game_id in ids[round_name]]
+    con.executemany("UPDATE Game SET Date = ? WHERE Game_ID = ?", dated)
+
+
+def import_season(con, path, league_id, season_id, read_games, renames=None, managers=True):
     renames = renames or {}
     book = load_workbook(path)
     team_names = {renames.get(v, v) for (r, c), v in book["Team Stats"].items()
@@ -360,6 +391,7 @@ def import_season(con, path, league_id, season_id, read_games, renames=None):
         raise SystemExit("That season already has games. Nothing was imported.")
 
     with con:
+        con.execute("INSERT OR IGNORE INTO League (League_ID, League_Name) VALUES (?, 'ASA')", (league_id,))
         con.execute("INSERT OR IGNORE INTO Season (season_id, league_id) VALUES (?, ?)",
                     (season_id, league_id))
         # Teams
@@ -380,7 +412,7 @@ def import_season(con, path, league_id, season_id, read_games, renames=None):
                         "VALUES (?, ?, '2026-01-01')", (team_id[new], old))
 
         # Managers: the owners. A coach is a different Person from a player with the same name.
-        for team, name in MANAGERS.items():
+        for team, name in (MANAGERS.items() if managers else ()):
             if team not in team_id:
                 continue
             if con.execute("SELECT 1 FROM WorksFor WHERE team_id = ? AND manager IS NOT NULL",
@@ -394,8 +426,10 @@ def import_season(con, path, league_id, season_id, read_games, renames=None):
                 con.execute("INSERT INTO coach (person_id, Occupation) VALUES (?, 'manager')", (new_id,))
                 con.execute("INSERT INTO Manager (person_id) VALUES (?)", (new_id,))
                 row = (new_id,)
-            con.execute("INSERT OR IGNORE INTO WorksFor (team_id) VALUES (?)", (team_id[team],))
-            con.execute("UPDATE WorksFor SET manager = ? WHERE team_id = ?", (row[0], team_id[team]))
+            # one statement, because a WorksFor row with nobody in it is not allowed
+            con.execute("INSERT INTO WorksFor (team_id, manager) VALUES (?, ?) "
+                        "ON CONFLICT(team_id) DO UPDATE SET manager = excluded.manager",
+                        (team_id[team], row[0]))
 
         # Players: everyone who played, plus bench players the Stats sheet lists.
         roster = defaultdict(set)  # player name -> teams they were on
@@ -437,7 +471,7 @@ def import_season(con, path, league_id, season_id, read_games, renames=None):
             game_id = base + n
             con.execute(
                 "INSERT INTO Game (Game_ID, Season_ID, League_ID, Date, Home_Score, Away_Score, "
-                "HomeTeam, AwayTeam, Stadium, Round) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                "HomeTeam, AwayTeam, Stadium, Round) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)",
                 (game_id, season_id, league_id, g["home_score"], g["away_score"],
                  team_id[g["home"]], team_id[g["away"]], g["stadium"], g["round"]))
             for side in ("away", "home"):
@@ -454,6 +488,7 @@ def import_season(con, path, league_id, season_id, read_games, renames=None):
                         f"INSERT INTO Box_Score (person_id, Game_ID, team_id, "
                         f"{', '.join(ALL_COLUMNS)}) VALUES (?, ?, ?, {marks})",
                         (person_id[name], game_id, team_id[g[side]], *values))
+        set_dates(con, league_id, season_id)
 
     regular = sum(1 for g in games if not g["round"])
     all_star = sum(1 for g in games if g["round"] == ALL_STAR)
