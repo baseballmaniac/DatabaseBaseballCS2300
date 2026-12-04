@@ -319,7 +319,7 @@ def create_coach(con):
         con.execute(
             "INSERT INTO coach (person_id, Occupation, Wins, Loses) "
             "VALUES (?, ?, ?, ?)",
-            (person_id, occupation, wins, losses),
+            (person_id, None if occupation == "none" else occupation, wins, losses),
         )
         if occupation in ROLES:  # also record them in their occupation's table
             table = ROLES[occupation][0]
@@ -365,6 +365,7 @@ def modify_coach(con):
     new_dob = input(f"Date of birth [{dob or 'none'}]: ").strip() or dob
     new_wins = input(f"Wins [{wins}]: ").strip() or str(wins)
     new_losses = input(f"Losses [{losses}]: ").strip() or str(losses)
+    occupation = occupation or "none"  # a coach with no role is stored as NULL
     new_occupation = input(f"Occupation [{occupation}]: ").strip().lower() or occupation
     if not (new_wins.isdigit() and new_losses.isdigit()):
         print("Wins and losses must be whole numbers.")
@@ -382,7 +383,8 @@ def modify_coach(con):
             con.execute(
                 "UPDATE coach SET Occupation = ?, Wins = ?, Loses = ? "
                 "WHERE person_id = ?",
-                (new_occupation, int(new_wins), int(new_losses), person_id),
+                (None if new_occupation == "none" else new_occupation,
+                 int(new_wins), int(new_losses), person_id),
             )
             if new_occupation != occupation:  # move them to the other table
                 if occupation in ROLES:
@@ -850,7 +852,10 @@ def add_game(con):
     away_score, ok_away = ask_optional_int("Away score")
     if not (ok_home and ok_away):
         return
-    date_played = input("Date (YYYY-MM-DD, or Enter to skip): ").strip() or None
+    date_played = input("Date (YYYY-MM-DD): ").strip()
+    if not date_played:
+        print("A game needs a date.")
+        return
     stadium = input("Stadium address (or Enter to skip): ").strip() or None
     if stadium and not con.execute(
         "SELECT 1 FROM Stadium WHERE Address = ?", (stadium,)
