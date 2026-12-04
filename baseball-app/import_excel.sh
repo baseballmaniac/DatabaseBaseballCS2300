@@ -5,6 +5,8 @@
 #
 # The workbooks are expected one folder above this script (the top of the repository).
 # If yours are somewhere else:  WORKBOOKS=/path/to/folder bash baseball-app/import_excel.sh
+#
+# On Windows, run this from Git Bash (the .gitattributes file keeps its line endings Unix-style).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

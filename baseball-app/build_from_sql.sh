@@ -2,6 +2,8 @@
 # Build the database from asa_baseball.sql, using the sqlite3 program (no Excel files needed).
 #
 # Usage:  bash baseball-app/build_from_sql.sh [NEW_DATABASE_FILE]
+#
+# On Windows, run this from Git Bash (the .gitattributes file keeps its line endings Unix-style).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
