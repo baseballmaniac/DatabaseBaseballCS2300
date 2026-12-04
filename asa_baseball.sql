@@ -114,23 +114,23 @@ CREATE TABLE Game (
 	Stadium VARCHAR(80),
 	Round VARCHAR(80),
 	FOREIGN KEY (HomeTeam) REFERENCES Team (team_id) ON DELETE RESTRICT,
-	FOREIGN KEY (AwayTeam) REFERENCES Team (team_id),
-	FOREIGN KEY (Stadium) REFERENCES Stadium (address),
-	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id)
+	FOREIGN KEY (AwayTeam) REFERENCES Team (team_id) ON DELETE RESTRICT,
+	FOREIGN KEY (Stadium) REFERENCES Stadium (address) ON DELETE RESTRICT ON UPDATE CASCADE,
+	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id) ON DELETE CASCADE
 );
 CREATE TABLE OldTeamName (
 	Team_ID INT NOT NULL,
 	Team_Name_Prev VARCHAR(80),
 	Date_Of_Change DATE NOT NULL,
 	PRIMARY KEY (Team_ID, Date_Of_Change),
-	FOREIGN KEY (Team_ID) REFERENCES Team (team_id)
+	FOREIGN KEY (Team_ID) REFERENCES Team (team_id) ON DELETE CASCADE
 );
 CREATE TABLE Postseason (
 	Postseason_ID INT NOT NULL,
 	Season_ID INT NOT NULL,
 	League_ID INT NOT NULL,
 	PRIMARY KEY (Postseason_ID, Season_ID, League_ID),
-	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id)
+	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id) ON DELETE CASCADE
 );
 CREATE TABLE Box_Score (
     person_id INT NOT NULL,
@@ -162,9 +162,9 @@ CREATE TABLE Box_Score (
     TP        FLOAT DEFAULT 0,
     Error     INT DEFAULT 0,
     PRIMARY KEY (person_id, Game_ID),
-    FOREIGN KEY (Game_ID) REFERENCES Game (Game_ID),
-    FOREIGN KEY (team_id) REFERENCES Team (team_id),
-    FOREIGN KEY (person_id) REFERENCES Player (person_id)
+    FOREIGN KEY (Game_ID) REFERENCES Game (Game_ID) ON DELETE CASCADE,
+    FOREIGN KEY (team_id) REFERENCES Team (team_id) ON DELETE CASCADE,
+    FOREIGN KEY (person_id) REFERENCES Player (person_id) ON DELETE CASCADE
 );
 
 -- ---------------------------------------------------------------- data
