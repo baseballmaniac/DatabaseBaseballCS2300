@@ -84,13 +84,13 @@ CREATE TABLE Awards (
 );
 CREATE TABLE Player_Recepient (
 	Recepient_ID INT PRIMARY KEY,
-	season_id  INT  NOT NULL,
+	season_id  INT NOT NULL,
 	league_id INT NOT NULL,
 	Award_ID INT NOT NULL,
 	person_id INT NOT NULL,
-	FOREIGN KEY (person_id) REFERENCES Player (person_id),
-	FOREIGN KEY (Award_ID) REFERENCES Awards (Award_ID),
-	FOREIGN KEY (season_id, league_id) REFERENCES Season (season_id, league_id)
+	FOREIGN KEY (person_id) REFERENCES Player (person_id) ON DELETE CASCADE,
+	FOREIGN KEY (Award_ID) REFERENCES Awards (Award_ID) ON DELETE CASCADE,
+	FOREIGN KEY (season_id, league_id) REFERENCES Season (season_id, league_id) ON DELETE CASCADE
 );
 CREATE TABLE Team_Recepient (
 	Recepient_ID INT PRIMARY KEY,
@@ -98,9 +98,9 @@ CREATE TABLE Team_Recepient (
 	league_id INT NOT NULL,
 	Award_ID INT NOT NULL,
 	team_id INT NOT NULL,
-	FOREIGN KEY (team_id) REFERENCES Team (team_id),
-	FOREIGN KEY (Award_ID) REFERENCES Awards (Award_ID),
-	FOREIGN KEY (season_id, league_id) REFERENCES Season (season_id, league_id)
+	FOREIGN KEY (team_id) REFERENCES Team (team_id) ON DELETE CASCADE,
+	FOREIGN KEY (Award_ID) REFERENCES Awards (Award_ID) ON DELETE CASCADE,
+	FOREIGN KEY (season_id, league_id) REFERENCES Season (season_id, league_id) ON DELETE CASCADE
 );
 CREATE TABLE Game (
 	Game_ID INT PRIMARY KEY,
@@ -113,7 +113,7 @@ CREATE TABLE Game (
 	AwayTeam INT NOT NULL,
 	Stadium VARCHAR(80),
 	Round VARCHAR(80),
-	FOREIGN KEY (HomeTeam) REFERENCES Team (team_id),
+	FOREIGN KEY (HomeTeam) REFERENCES Team (team_id) ON DELETE RESTRICT,
 	FOREIGN KEY (AwayTeam) REFERENCES Team (team_id),
 	FOREIGN KEY (Stadium) REFERENCES Stadium (address),
 	FOREIGN KEY (Season_ID, League_ID) REFERENCES Season (season_id, league_id)
