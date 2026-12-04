@@ -1,2 +1,4 @@
 # Bash cannot run scripts that have Windows line endings, so keep these Unix-style everywhere.
 *.sh text eol=lf
+# The Windows installer keeps Windows line endings.
+*.bat text eol=crlf
