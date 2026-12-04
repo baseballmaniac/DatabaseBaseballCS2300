@@ -1900,11 +1900,13 @@ def main():
                 break
             if choice not in MENU:
                 print("That is not an option.")
-                continue
-            try:
-                MENU[choice][1](con)
-            except sqlite3.Error as error:
-                print(f"Database error: {error}")
+            else:
+                try:
+                    MENU[choice][1](con)
+                except sqlite3.Error as error:
+                    print(f"Database error: {error}")
+            # Wait, so the menu does not push the result off the screen.
+            input("\nPress Enter to return to the menu...")
     finally:
         con.close()
 
