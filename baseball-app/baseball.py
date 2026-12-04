@@ -1,3 +1,4 @@
+import shutil
 import sqlite3
 import sys
 from datetime import date
@@ -6,12 +7,20 @@ from pathlib import Path
 # Use the path given on the command line, otherwise the usual database file.
 DEFAULT_DB = Path.home() / "Documents" / "Database" / "ASA Baseball"
 DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DB
+# A database with all the tables and no data, kept next to this program.
+BLANK_DB = Path(__file__).with_name("blank_baseball.db")
 
 
 def connect():
     """Open the database and turn on foreign key checking."""
     if not DB_PATH.exists():
-        raise SystemExit(f"Database not found: {DB_PATH}")
+        # A path typed on the command line is never replaced, in case it is a typo.
+        if len(sys.argv) > 1 or not BLANK_DB.exists():
+            raise SystemExit(f"Database not found: {DB_PATH}")
+        # Start from a copy, so the blank file itself stays blank.
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(BLANK_DB, DB_PATH)
+        print(f"No database found, so a blank one was created: {DB_PATH}")
     con = sqlite3.connect(DB_PATH)
     con.execute("PRAGMA foreign_keys = ON")
     return con
