@@ -4,24 +4,54 @@ import sys
 from datetime import date
 from pathlib import Path
 
-# Use the path given on the command line, otherwise the usual database file.
+# The usual database file, opened when no name is given on the command line.
 DEFAULT_DB = Path.home() / "Documents" / "Database" / "ASA Baseball"
-DB_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DB
+APP_DIR = Path(__file__).resolve().parent
 # A database with all the tables and no data, kept next to this program.
-BLANK_DB = Path(__file__).with_name("blank_baseball.db")
+BLANK_DB = APP_DIR / "blank_baseball.db"
+# Where to look for a database named on the command line: here, beside the program, one folder up.
+SEARCH_DIRS = (Path.cwd(), APP_DIR, APP_DIR.parent)
+
+
+def find_database(typed):
+    """Return the file the user named, with or without ".db", or None if there is none."""
+    path = Path(typed.strip().strip('"')).expanduser()
+    names = [path]
+    if path.suffix.lower() != ".db":
+        names.append(path.with_name(path.name + ".db"))
+    for folder in SEARCH_DIRS:
+        for name in names:
+            if (folder / name).is_file():  # a full path ignores the folder
+                return folder / name
+    return None
+
+
+def database_path():
+    """Work out which database to open."""
+    typed = " ".join(sys.argv[1:])  # so a name with spaces works without quotes
+    if typed:
+        # A name that was typed is never replaced by a blank database, in case it is a typo.
+        found = find_database(typed)
+        if found is None:
+            seen = sorted({str(f) for folder in SEARCH_DIRS for f in folder.glob("*.db")})
+            raise SystemExit(f"Database not found: {typed}\n"
+                             + ("Databases that can be opened:\n  " + "\n  ".join(seen) if seen
+                                else "There are no .db files in this folder or the program's folders."))
+        print(f"Using database: {found}")
+        return found
+    if not DEFAULT_DB.exists():
+        if not BLANK_DB.exists():
+            raise SystemExit(f"Database not found: {DEFAULT_DB}")
+        # Start from a copy, so the blank file itself stays blank.
+        DEFAULT_DB.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(BLANK_DB, DEFAULT_DB)
+        print(f"No database found, so a blank one was created: {DEFAULT_DB}")
+    return DEFAULT_DB
 
 
 def connect():
     """Open the database and turn on foreign key checking."""
-    if not DB_PATH.exists():
-        # A path typed on the command line is never replaced, in case it is a typo.
-        if len(sys.argv) > 1 or not BLANK_DB.exists():
-            raise SystemExit(f"Database not found: {DB_PATH}")
-        # Start from a copy, so the blank file itself stays blank.
-        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(BLANK_DB, DB_PATH)
-        print(f"No database found, so a blank one was created: {DB_PATH}")
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(database_path())
     con.execute("PRAGMA foreign_keys = ON")
     return con
 
