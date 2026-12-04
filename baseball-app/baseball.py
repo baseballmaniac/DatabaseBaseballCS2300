@@ -56,16 +56,39 @@ def list_players(con):
         print(f"{person_id:>4}  {name}  {dob or ''}")
 
 
+def blockers(con, checks, value):
+    """Run (description, SQL) checks, each taking one ? for the ID; list what still uses it."""
+    found = []
+    for description, sql in checks:
+        count = con.execute(sql, (value,)).fetchone()[0]
+        if count:
+            found.append(f"{count} {description}")
+    return found
+
+
 def delete_player(con):
     """DELETE-PLAYER: remove a player."""
     person_id = input("Player ID to delete: ").strip()
+    row = con.execute(
+        "SELECT Person.name FROM Person JOIN Player USING (person_id) WHERE Person.person_id = ?",
+        (person_id,),
+    ).fetchone()
+    if row is None:
+        print("No player with that ID.")
+        return
+    found = blockers(con, [
+        ("box score lines", "SELECT COUNT(*) FROM Box_Score WHERE person_id = ?"),
+        ("roster entries", "SELECT COUNT(*) FROM Rostered_Players WHERE person_id = ?"),
+        ("awards", "SELECT COUNT(*) FROM Player_Recepient WHERE person_id = ?"),
+    ], person_id)
+    if found:
+        print(f"Cannot delete {row[0]}: they still have " + ", ".join(found)
+              + ". Remove those first.")
+        return
     with con:
         con.execute("DELETE FROM Player WHERE person_id = ?", (person_id,))
-        result = con.execute("DELETE FROM Person WHERE person_id = ?", (person_id,))
-    if result.rowcount == 0:
-        print("No person with that ID.")
-    else:
-        print("Player deleted.")
+        con.execute("DELETE FROM Person WHERE person_id = ?", (person_id,))
+    print("Player deleted.")
 
 
 def modify_player(con):
@@ -170,8 +193,20 @@ def delete_team(con):
         print("No team with that name in that league.")
         return
 
-    with con:  # if the team still has games or players, nothing is deleted
-        # A team's old-name history is deleted along with it.
+    found = blockers(con, [
+        ("games", "SELECT COUNT(*) FROM Game WHERE HomeTeam = ?1 OR AwayTeam = ?1"),
+        ("box score lines", "SELECT COUNT(*) FROM Box_Score WHERE team_id = ?"),
+        ("roster entries", "SELECT COUNT(*) FROM Rostered_Players WHERE team_id = ?"),
+        ("team awards", "SELECT COUNT(*) FROM Team_Recepient WHERE team_id = ?"),
+        ("stadiums where it is the home team", "SELECT COUNT(*) FROM Stadium WHERE Home_Team = ?"),
+        ("coach assignments (WorksFor)", "SELECT COUNT(*) FROM WorksFor WHERE team_id = ?"),
+    ], row[0])
+    if found:
+        print(f"Cannot delete {team_name}: it still has " + ", ".join(found)
+              + ". Remove those first.")
+        return
+
+    with con:  # a team's old-name history is deleted along with it
         con.execute("DELETE FROM OldTeamName WHERE Team_ID = ?", (row[0],))
         con.execute("DELETE FROM Team WHERE team_id = ?", (row[0],))
     print(f"Deleted {team_name}.")
@@ -650,10 +685,27 @@ def add_player_to_team(con):
     if not found:
         print("No player with that ID.")
         return
-    jersey = input("Jersey number (or Enter to skip): ").strip() or None
+    jersey = input("Jersey number (or Enter for the team's next number): ").strip() or None
     if jersey is not None and not jersey.isdigit():
         print("The jersey number must be a whole number.")
         return
+    if jersey is None:
+        # A player keeps the number he already has on this team; a new player
+        # gets the next number after the team's highest.
+        old = con.execute(
+            "SELECT jersey_number FROM Rostered_Players WHERE person_id = ? "
+            "AND team_id = ? AND jersey_number IS NOT NULL LIMIT 1",
+            (person_id, team_id),
+        ).fetchone()
+        if old:
+            jersey = old[0]
+        else:
+            jersey = con.execute(
+                "SELECT COALESCE(MAX(jersey_number), 0) + 1 FROM Rostered_Players "
+                "WHERE team_id = ?",
+                (team_id,),
+            ).fetchone()[0]
+        print(f"Jersey number {jersey}.")
     start_date = input("Start date (YYYY-MM-DD, or Enter to skip): ").strip() or None
     end_date = input("End date (YYYY-MM-DD, or Enter to skip): ").strip() or None
     already = con.execute(
@@ -1010,7 +1062,7 @@ def show_box_score(con):
     if not rows:
         print("No box score lines have been entered for this game.")
     for team, name, ab, h, hr, rbi, ip, er, so in rows:
-        print(f"{team:<12} {name:<18} AB {ab} H {h} HR {hr} RBI {rbi} | IP {ip:g} ER {er} SO {so}")
+        print(f"{team:<12} {name:<18} AB {ab} H {h} HR {hr} RBI {rbi} | IP {fmt_ip(ip)} ER {er} SO {so}")
 
 
 # ---- Stat lookups. Nothing here is stored: every number is added up from Box_Score. ----
